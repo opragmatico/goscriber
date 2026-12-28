@@ -310,6 +310,10 @@ func TestNoticeKinds(t *testing.T) {
 	if a := NoModel().Action; a.ID != ActionOpenModels || a.Label != "Download a model" {
 		t.Errorf("no-model action %+v", a)
 	}
+	if n := NoModelSelected(); n.Code != CodeNoModel || !n.Persistent() || n.Title() != "No model selected" ||
+		n.Action != (Action{Label: "Choose a model", ID: ActionOpenModels}) {
+		t.Errorf("no-model-selected notice %+v", n)
+	}
 	if a := ModelCorrupt("Parakeet TDT 0.6B v2").Action; a.ID != ActionOpenModels {
 		t.Errorf("corrupt-model action %+v", a)
 	}

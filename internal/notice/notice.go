@@ -107,6 +107,8 @@ type Notice struct {
 	Message string
 	// Action is the button that fixes it, if any; a zero Action is none.
 	Action Action
+	// title replaces the code's title when one code covers two cases.
+	title string
 	// At is when it was first published; the hub sets it.
 	At time.Time
 }
@@ -136,6 +138,9 @@ var kinds = map[Code]struct {
 // Title is a short heading for the notice, for an OS notification or the
 // tray menu.
 func (n Notice) Title() string {
+	if n.title != "" {
+		return n.title
+	}
 	if k, ok := kinds[n.Code]; ok {
 		return k.title
 	}
@@ -158,6 +163,16 @@ func New(code Code, message string) Notice {
 func NoModel() Notice {
 	n := New(CodeNoModel, "Download a speech model to start dictating. Everything runs on this computer.")
 	n.Action = Action{Label: "Download a model", ID: ActionOpenModels}
+	return n
+}
+
+// NoModelSelected is NoModel's notice when speech models are downloaded but
+// none is selected: there is one to choose, not to download. It shares the
+// code, as only one of the two can hold at a time.
+func NoModelSelected() Notice {
+	n := New(CodeNoModel, "Choose one of the downloaded speech models to start dictating.")
+	n.title = "No model selected"
+	n.Action = Action{Label: "Choose a model", ID: ActionOpenModels}
 	return n
 }
 

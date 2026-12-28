@@ -101,6 +101,21 @@ func TestNoModelNotice(t *testing.T) {
 	}
 }
 
+// With a model downloaded but none selected, the notice asks to choose one
+// rather than to download it.
+func TestNoModelSelectedNotice(t *testing.T) {
+	files := &readyFiles{ready: map[string][]string{"parakeet-tdt-0.6b-v2": {"Q8_0"}}}
+	withServices(t, func(s *services) { s.files = files })
+	sh, a, q := newNoticeShell(t, "")
+	q.waitUI(t, "the notice", func() bool { return len(a.notifications) == 1 })
+	if a.notifications[0].Title != "No model selected" {
+		t.Errorf("notification %+v", a.notifications[0])
+	}
+	if b := sh.settings.Banner(); b == nil || b.Title != "No model selected" || b.ActionLabel != "Choose a model" {
+		t.Errorf("banner %+v", b)
+	}
+}
+
 // A shortcut that cannot register because Accessibility is missing raises
 // the permission notice, with a tray item that opens System Settings; once
 // the permission is granted, the shortcut registers again and the notice

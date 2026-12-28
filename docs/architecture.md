@@ -240,7 +240,7 @@ The app shell routes each new notice once: an OS notification (`fyne.App.SendNot
 
 | Code | Level | Persistent | Action | Raised by |
 | --- | --- | --- | --- | --- |
-| `no_model` | error | yes | Download a model → Models page | the shell, at launch and when the selected model goes away; the coordinator, raised afresh on every Start without a model |
+| `no_model` | error | yes | Download a model, or Choose a model when one is downloaded but none is selected → Models page | the shell, at launch and when the selected model goes away; the coordinator, raised afresh on every Start without a model |
 | `permission_missing` | error | yes | Open System Settings | a shortcut or paste refused for lack of Accessibility, and the launch check |
 | `microphone_denied` | error | yes | Open System Settings | the launch check, and a Start refused for lack of the microphone permission |
 | `shortcut_failed` | error | no | Open Settings | a shortcut that cannot register for another reason |

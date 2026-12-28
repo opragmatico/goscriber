@@ -13,7 +13,10 @@ import (
 var (
 	// ErrNoModel: no model is selected, or the selected one is not
 	// downloaded, so dictation cannot start.
-	ErrNoModel = errors.New("no model downloaded")
+	ErrNoModel = errors.New("no model ready")
+	// ErrNoModelSelected is the ErrNoModel for no model selected while one
+	// is downloaded, ready to be chosen.
+	ErrNoModelSelected = fmt.Errorf("%w: none of the downloaded models is selected", ErrNoModel)
 	// ErrModelCorrupt: the selected model's file is on disk but fails its
 	// checksum.
 	ErrModelCorrupt = errors.New("model file is corrupt")
@@ -42,7 +45,8 @@ type Model struct {
 // refuse to record when there is none.
 type ModelSource interface {
 	// Resolve returns the model the settings select. It fails with an error
-	// matching ErrNoModel when there is none ready to load, and
+	// matching ErrNoModel when there is none ready to load (also matching
+	// ErrNoModelSelected when one only needs choosing), and
 	// ErrModelCorrupt when its file is damaged; Model.Name is set then when
 	// the model is known. It never downloads anything.
 	Resolve(s config.Settings) (Model, error)
@@ -60,6 +64,9 @@ type CatalogModels struct {
 // Resolve implements ModelSource.
 func (c CatalogModels) Resolve(s config.Settings) (Model, error) {
 	if s.SelectedModel == "" {
+		if c.Manager.Any() {
+			return Model{}, ErrNoModelSelected
+		}
 		return Model{}, fmt.Errorf("%w: no model is selected", ErrNoModel)
 	}
 	cat := c.Manager.Catalog()

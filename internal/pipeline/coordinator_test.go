@@ -595,6 +595,18 @@ func TestNoModelRaisesTheNoticeAndRecordsNothing(t *testing.T) {
 	}
 }
 
+func TestUnselectedModelAsksToChooseOne(t *testing.T) {
+	r := newRig(t, rigOptions{})
+	r.models.err = ErrNoModelSelected
+	r.c.Start()
+	r.events.waitRefused(t, ActionStart)
+	r.notices.mu.Lock()
+	defer r.notices.mu.Unlock()
+	if len(r.notices.published) != 1 || r.notices.published[0] != notice.NoModelSelected() {
+		t.Errorf("notices %+v", r.notices.published)
+	}
+}
+
 func TestCorruptModelRaisesItsNotice(t *testing.T) {
 	r := newRig(t, rigOptions{})
 	r.models.model, r.models.err = Model{Name: "Parakeet"}, ErrModelCorrupt

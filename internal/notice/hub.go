@@ -101,7 +101,7 @@ func (h *Hub) Publish(n Notice) bool {
 	defer h.mu.Unlock()
 	if e := h.find(n.Code); e != nil {
 		e.count++
-		e.n.Message, e.n.Action = n.Message, n.Action
+		e.n.Message, e.n.Action, e.n.title = n.Message, n.Action, n.title
 		h.armLocked(e)
 		return false
 	}

@@ -246,6 +246,8 @@ func transcriptionError(err error, what string) error {
 	switch {
 	case errors.Is(err, pipeline.ErrNoSpeech):
 		return fmt.Errorf("no speech was found in %s", what)
+	case errors.Is(err, pipeline.ErrNoModelSelected):
+		return errors.New("no model is selected")
 	case errors.Is(err, pipeline.ErrNoModel):
 		return errors.New("no model is downloaded")
 	}
