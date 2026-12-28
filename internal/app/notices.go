@@ -112,9 +112,25 @@ func (sh *shell) followModel(s config.Settings) {
 	case has:
 		sh.notices.Resolve(notice.CodeNoModel)
 	case sh.hasModel || !sh.modelChecked && !sh.plan.Onboarding: // at startup, or the model went away
-		sh.notices.Publish(notice.NoModel())
+		sh.following.Go(sh.reportNoModel)
 	}
 	sh.hasModel, sh.modelChecked = has, true
+}
+
+// reportNoModel raises the no_model notice, which asks to choose a model when
+// one is downloaded and to download one otherwise. Listing the files may hash
+// one seen for the first time, so it runs off the main thread, and leaves the
+// notice out when a model was selected meanwhile.
+func (sh *shell) reportNoModel() {
+	n := notice.NoModel()
+	if sh.svc.files != nil && len(readyModels(sh.svc.files)) > 0 {
+		n = notice.NoModelSelected()
+	}
+	sh.post(func() {
+		if !sh.hasModel {
+			sh.notices.Publish(n)
+		}
+	})
 }
 
 // shortcutFailed runs on the hotkey manager's goroutine.

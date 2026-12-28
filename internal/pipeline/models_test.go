@@ -75,7 +75,14 @@ func TestCatalogModels(t *testing.T) {
 		}
 	}
 
+	if _, err := src.Resolve(config.Defaults()); errors.Is(err, ErrNoModelSelected) {
+		t.Errorf("nothing downloaded: err %v, want no ErrNoModelSelected", err)
+	}
+
 	q8 := put(t, dir, "multi.q8_0.gguf", "multi.q8_0.gguf")
+	if _, err := src.Resolve(config.Defaults()); !errors.Is(err, ErrNoModelSelected) || !errors.Is(err, ErrNoModel) {
+		t.Errorf("downloaded but not selected: err %v, want ErrNoModelSelected", err)
+	}
 	f16 := put(t, dir, "multi.f16.gguf", "multi.f16.gguf")
 	m, err := src.Resolve(settings(func(s *config.Settings) { s.SelectedModel = "multi" }))
 	if err != nil {

@@ -296,8 +296,7 @@ func New(opts Options) *Coordinator {
 }
 
 // Start begins recording, unless a session is already in progress. With no
-// model ready it does not record: it raises the "no model downloaded"
-// notice instead.
+// model ready it does not record: it raises the no_model notice instead.
 func (c *Coordinator) Start() { c.do(ActionStart) }
 
 // Stop ends the recording and transcribes it.
@@ -597,8 +596,11 @@ func (c *Coordinator) start(a Action) {
 func (c *Coordinator) modelUnavailable(m Model, err error) {
 	c.log.Info("dictation cannot start", "err", err)
 	n := notice.NoModel()
-	if errors.Is(err, ErrModelCorrupt) {
+	switch {
+	case errors.Is(err, ErrModelCorrupt):
 		n = notice.ModelCorrupt(displayName(m))
+	case errors.Is(err, ErrNoModelSelected):
+		n = notice.NoModelSelected()
 	}
 	c.notices.Resolve(n.Code)
 	c.notices.Publish(n)
