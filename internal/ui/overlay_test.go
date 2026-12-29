@@ -1,9 +1,11 @@
 package ui
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/test"
@@ -136,17 +138,113 @@ func TestOverlayHelpers(t *testing.T) {
 	if got := meterLevel(audio.Level{RMS: 0.0316}); got < 0.49 || got > 0.51 {
 		t.Errorf("-30 dBFS fills %v of the meter, want half", got)
 	}
-	long := strings.Repeat("word ", 40)
-	stable, tail := interimText(long, "end")
-	if !strings.HasPrefix(stable, "…") || tail != "end" || len([]rune(stable+tail)) != interimTail {
-		t.Errorf("interim end %q + %q", stable, tail)
+}
+
+// speak feeds the overlay a transcript a word at a time, the last two words
+// still changing, and calls check with what it shows after each.
+func speak(o *Overlay, words []string, check func(said int, lines []string)) {
+	for i := 1; i <= len(words); i++ {
+		settled, text := strings.Join(words[:max(i-2, 0)], " "), strings.Join(words[:i], " ")
+		o.SetInterim(text[:len(settled)], text[len(settled):])
+		check(i, strings.Split(o.Interim(), "\n"))
 	}
-	stable, tail = interimText("settled ", long+"end")
-	if stable != "" || !strings.HasPrefix(tail, "…") || !strings.HasSuffix(tail, "end") || len([]rune(tail)) != interimTail {
-		t.Errorf("interim end %q + %q, want only the changing end", stable, tail)
+}
+
+const longDictation = "So the first thing I want to talk about today is how the overlay shows the words while I am " +
+	"still speaking because the whole paragraph kept jumping around every time a new word arrived and that made " +
+	"it really hard to read what I had just said"
+
+func TestOverlayLiveTextFitsAndKeepsTheNewestWords(t *testing.T) {
+	o, _ := newTestOverlay(t, config.OverlayLive)
+	o.SetState(OverlayRecording, time.Now())
+	words := strings.Fields(longDictation)
+	speak(o, words, func(said int, lines []string) {
+		if len(lines) > overlayTextLines {
+			t.Fatalf("%d lines after %d words, want at most %d: %q", len(lines), said, overlayTextLines, lines)
+		}
+		if need, size := o.text.MinSize(), o.text.Size(); need.Height > size.Height || need.Width > size.Width {
+			t.Fatalf("the text needs %v but has %v: %q", need, size, lines)
+		}
+		// Whole words, up to the newest.
+		shown := strings.Fields(strings.Join(lines, " "))
+		if want := words[said-len(shown) : said]; !slices.Equal(shown, want) {
+			t.Fatalf("shows %q, want %q", shown, want)
+		}
+		if _, tail := o.InterimParts(); !slices.Equal(strings.Fields(tail), words[max(said-2, 0):said]) {
+			t.Fatalf("changing end %q after %q", tail, words[:said])
+		}
+	})
+}
+
+func TestOverlayLiveTextScrollsByWholeLines(t *testing.T) {
+	o, _ := newTestOverlay(t, config.OverlayLive)
+	o.SetState(OverlayRecording, time.Now())
+	var prev []string
+	scrolls := 0
+	speak(o, strings.Fields(longDictation), func(_ int, lines []string) {
+		if len(prev) == overlayTextLines && lines[0] != prev[0] {
+			if lines[0] != prev[1] {
+				t.Fatalf("%q became %q: a line should only move up whole", prev, lines)
+			}
+			scrolls++
+		}
+		prev = lines
+	})
+	if scrolls == 0 {
+		t.Fatal("the text never scrolled")
 	}
-	if s, t2 := interimText("short ", "text"); s != "short " || t2 != "text" {
-		t.Error("short text is shown whole")
+
+	// A word that is taken back does not scroll the text down again.
+	first := prev[0]
+	o.SetInterim(strings.TrimSuffix(longDictation, " said"), "")
+	if got := strings.Split(o.Interim(), "\n"); got[0] != first {
+		t.Errorf("shows %q after a word was taken back, want %q to stay", got, first)
+	}
+
+	// When the text that scrolled off changes, what is shown follows it.
+	o.SetInterim("Something else", " entirely")
+	if o.Interim() != "Something else entirely" {
+		t.Errorf("shows %q after the whole text changed", o.Interim())
+	}
+
+	// The next recording starts from its own first line, even when it says
+	// the same.
+	o.SetInterim(longDictation, "")
+	o.SetState(OverlayHidden, time.Now())
+	o.SetState(OverlayRecording, time.Now())
+	o.SetInterim("So the first", " thing")
+	if o.Interim() != "So the first thing" {
+		t.Errorf("shows %q in a new recording", o.Interim())
+	}
+}
+
+func TestWrapLines(t *testing.T) {
+	fits := func(s string) bool { return utf8.RuneCountInString(s) <= 10 }
+	for _, tc := range []struct {
+		name, text string
+		from       int
+		want       []string
+	}{
+		{"empty", "", 0, nil},
+		{"only spaces", "  ", 0, nil},
+		{"one line", "one two", 0, []string{"one two"}},
+		{"exactly full", "one two 10 more", 0, []string{"one two 10", "more"}},
+		{"spaces around", " one  two ", 0, []string{"one  two"}},
+		{"from the second line", "one two 10 more", 11, []string{"more"}},
+		{"too long a word", "a abcdefghijklm no", 0, []string{"a", "abcdefghij", "klm no"}},
+		{"no spaces", "日本語の文章には空白がありません", 0, []string{"日本語の文章には空白", "がありません"}},
+	} {
+		var got []string
+		for _, l := range wrapLines(tc.text, tc.from, fits) {
+			got = append(got, tc.text[l.start:l.end])
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+	}
+	// Even a character that does not fit gets a line, rather than none.
+	if got := wrapLines("ab", 0, func(string) bool { return false }); len(got) != 2 || got[1] != (textLine{1, 2}) {
+		t.Errorf("nothing fits: %v", got)
 	}
 }
 

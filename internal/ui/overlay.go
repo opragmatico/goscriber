@@ -3,7 +3,9 @@ package ui
 import (
 	"fmt"
 	"image/color"
+	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"fyne.io/fyne/v2"
@@ -48,7 +50,7 @@ const (
 	overlayHeight    = 36
 	overlayWidth     = 184 // minimal, and live with no text yet
 	overlayLiveWidth = 380 // live, once there is text
-	overlayTextLines = 2   // of interim text, in the live style
+	overlayTextLines = 2   // of interim text shown, in the live style
 	overlayMargin    = 48  // from the top or bottom of the screen
 	overlayPad       = 14
 	overlayDot       = 10
@@ -57,9 +59,6 @@ const (
 	meterBarWidth    = 3
 	meterBarGap      = 2
 	meterHeight      = 22
-	// interimTail is how much of the interim text the live style shows: the
-	// end of it, which is what is changing.
-	interimTail = 110
 )
 
 // LabelTranscribingOverlay is what the overlay says while the transcript is
@@ -106,6 +105,9 @@ type Overlay struct {
 	// The interim text: its settled start and the end that may still
 	// change.
 	stable, tail string
+	// scrolled is the start of the interim text that has scrolled off the
+	// top: the lines shown are wrapped from its end.
+	scrolled string
 
 	win     fyne.Window
 	native  any // the driver's native window context, once created
@@ -149,7 +151,8 @@ func (o *Overlay) Elapsed() string {
 	return o.clock.Text
 }
 
-// Interim is the interim text shown, or "" when none is.
+// Interim is the interim text shown, its lines separated by newlines, or ""
+// when none is.
 func (o *Overlay) Interim() string {
 	stable, tail := o.InterimParts()
 	return stable + tail
@@ -200,7 +203,7 @@ func (o *Overlay) SetState(s OverlayState, now time.Time) {
 	if s == OverlayRecording || prev == OverlayHidden {
 		o.since = now
 		clear(o.levels)
-		o.stable, o.tail = "", ""
+		o.stable, o.tail, o.scrolled = "", "", ""
 	}
 	o.refresh(now)
 	o.show()
@@ -269,7 +272,7 @@ func (o *Overlay) refresh(now time.Time) {
 	o.clock.Text = formatElapsed(now.Sub(o.since))
 	o.clock.Refresh()
 
-	if stable, tail := interimText(o.stable, o.tail); o.style == config.OverlayLive && stable+tail != "" {
+	if stable, tail := o.interimLines(); o.style == config.OverlayLive && stable+tail != "" {
 		o.textStable.Text, o.textTail.Text = stable, tail
 		o.text.Refresh()
 		o.text.Show()
@@ -314,7 +317,7 @@ func (o *Overlay) create() {
 	o.textStable = &widget.TextSegment{Style: widget.RichTextStyle{Inline: true, ColorName: theme.ColorNameForeground}}
 	o.textTail = &widget.TextSegment{Style: widget.RichTextStyle{Inline: true, ColorName: theme.ColorNamePlaceHolder}}
 	o.text = widget.NewRichText(o.textStable, o.textTail)
-	o.text.Wrapping = fyne.TextWrapWord
+	o.text.Wrapping = fyne.TextWrapOff // interimLines wraps it
 	o.text.Hide()
 
 	// Square: on macOS the window itself is clipped to a pill, and
@@ -436,21 +439,94 @@ func formatElapsed(d time.Duration) string {
 	return fmt.Sprintf("%d:%02d", s/60, s%60)
 }
 
-// interimText is the end of the interim text, as much as the live overlay
-// shows, still split into its settled start and changing end. What is cut
-// off the front is replaced by an ellipsis.
-func interimText(stable, tail string) (string, string) {
-	n, nt := utf8.RuneCountInString(stable), utf8.RuneCountInString(tail)
-	if n+nt <= interimTail {
-		return stable, tail
+// interimLines is the end of the interim text, as many lines as the live
+// overlay shows, still split into its settled start and changing end.
+//
+// The text moves like captions: a line stays as it is while words are added
+// after it, and moves up whole when a new line starts. So the lines are
+// wrapped from where the last ones shown started, or from the beginning when
+// the text before that has changed.
+func (o *Overlay) interimLines() (stable, tail string) {
+	text, settled := o.stable+o.tail, len(o.stable)
+	width := float32(overlayLiveWidth-overlayPad) - 2*theme.InnerPadding()
+	fits := func(s string) bool {
+		return fyne.MeasureText(s, theme.TextSize(), o.textStable.Style.TextStyle).Width <= width
 	}
-	keep := interimTail - 1 // the ellipsis takes one
-	if nt >= keep {
-		r := []rune(tail)
-		return "", "…" + string(r[len(r)-keep:])
+	var lines []textLine
+	if strings.HasPrefix(text, o.scrolled) {
+		lines = wrapLines(text, len(o.scrolled), fits)
 	}
-	r := []rune(stable)
-	return "…" + string(r[len(r)-(keep-nt):]), tail
+	if len(lines) == 0 {
+		lines = wrapLines(text, 0, fits)
+		o.scrolled = ""
+	}
+	if n := len(lines) - overlayTextLines; n > 0 {
+		lines = lines[n:]
+		o.scrolled = text[:lines[0].start]
+	}
+
+	var s, t strings.Builder
+	for i, l := range lines {
+		cut := min(max(settled, l.start), l.end)
+		if i > 0 {
+			if l.start < settled {
+				s.WriteByte('\n')
+			} else {
+				t.WriteByte('\n')
+			}
+		}
+		s.WriteString(text[l.start:cut])
+		t.WriteString(text[cut:l.end])
+	}
+	return s.String(), t.String()
+}
+
+// textLine is a line of a wrapped text: the bytes from start to end.
+type textLine struct{ start, end int }
+
+// wrapLines breaks text from byte from on into lines that fit, between
+// words. A word too long for a line of its own, as in languages written
+// without spaces, is broken where the line is full.
+func wrapLines(text string, from int, fits func(string) bool) []textLine {
+	var lines []textLine
+	for end := from; ; {
+		word := strings.IndexFunc(text[end:], func(r rune) bool { return !unicode.IsSpace(r) })
+		if word < 0 {
+			return lines
+		}
+		start := end + word
+		end = len(text)
+		if n := strings.IndexFunc(text[start:], unicode.IsSpace); n >= 0 {
+			end = start + n
+		}
+		if n := len(lines); n > 0 && fits(text[lines[n-1].start:end]) {
+			lines[n-1].end = end
+			continue
+		}
+		for !fits(text[start:end]) {
+			n := fitRunes(text[start:end], fits)
+			if start+n == end {
+				break // a single character wider than a line
+			}
+			lines = append(lines, textLine{start, start + n})
+			start += n
+		}
+		lines = append(lines, textLine{start, end})
+	}
+}
+
+// fitRunes is how many bytes at the start of s fit on a line, in whole
+// characters and at least one.
+func fitRunes(s string, fits func(string) bool) int {
+	_, n := utf8.DecodeRuneInString(s)
+	for n < len(s) {
+		_, size := utf8.DecodeRuneInString(s[n:])
+		if !fits(s[:n+size]) {
+			break
+		}
+		n += size
+	}
+	return n
 }
 
 // darkTheme is the default theme in its dark variant whatever the system
